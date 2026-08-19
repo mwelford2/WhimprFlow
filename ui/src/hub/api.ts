@@ -4,9 +4,12 @@
 
 export type CleanupMode = "raw" | "local" | "open_ai" | "anthropic";
 export type CleanupLevel = "none" | "light" | "medium" | "high";
+// Which engine "local" cleanup runs against.
+export type LocalBackend = "bundled" | "apple_intelligence";
 
 export interface Settings {
   cleanup_mode: CleanupMode;
+  local_backend: LocalBackend;
   cleanup_level: CleanupLevel;
   openai_model: string;
   // API root for "OpenAI" mode — leave blank for OpenAI itself, or point at
@@ -22,6 +25,8 @@ export interface Status {
   input_monitoring: boolean;
   has_openai_key: boolean;
   has_anthropic_key: boolean;
+  // OS-version check only — doesn't confirm Apple Intelligence is turned on.
+  apple_intelligence_capable: boolean;
 }
 
 export interface StatsSummary {
@@ -52,6 +57,7 @@ export const EMPTY_STATS: StatsSummary = {
 
 export const DEFAULT_SETTINGS: Settings = {
   cleanup_mode: "open_ai",
+  local_backend: "bundled",
   cleanup_level: "light",
   openai_model: "gpt-4o-mini",
   openai_base_url: "",
@@ -90,6 +96,7 @@ export async function getStatus(): Promise<Status> {
       input_monitoring: false,
       has_openai_key: false,
       has_anthropic_key: false,
+      apple_intelligence_capable: false,
     };
   }
 }

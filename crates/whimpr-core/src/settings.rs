@@ -13,7 +13,8 @@ use crate::cleanup::CleanupLevel;
 pub enum CleanupMode {
     /// Paste the raw transcript (no cleanup).
     Raw,
-    /// Local on-device model (default — works offline, no API key).
+    /// Local on-device model (default — works offline, no API key). See
+    /// [`LocalBackend`] for which on-device engine actually runs it.
     #[default]
     Local,
     /// OpenAI cloud.
@@ -22,10 +23,28 @@ pub enum CleanupMode {
     Anthropic,
 }
 
+/// Which on-device engine [`CleanupMode::Local`] runs against.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum LocalBackend {
+    /// The bundled on-device model (llama.cpp + a downloaded GGUF) — works on
+    /// any supported OS, no account or OS version requirement.
+    #[default]
+    Bundled,
+    /// macOS's own on-device model via Apple Intelligence (the FoundationModels
+    /// framework). Requires macOS 26+ with Apple Intelligence turned on in
+    /// System Settings; falls back to the raw transcript otherwise, same as
+    /// any other cleanup-provider failure.
+    AppleIntelligence,
+}
+
 /// Persisted user configuration.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Settings {
     pub cleanup_mode: CleanupMode,
+    /// Which engine [`CleanupMode::Local`] runs against.
+    #[serde(default)]
+    pub local_backend: LocalBackend,
     pub cleanup_level: CleanupLevel,
     pub openai_model: String,
     /// API root for the "OpenAI" cleanup mode, e.g. `https://openrouter.ai/api/v1`
@@ -42,6 +61,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             cleanup_mode: CleanupMode::default(),
+            local_backend: LocalBackend::default(),
             cleanup_level: CleanupLevel::Light,
             openai_model: "gpt-4o-mini".to_string(),
             openai_base_url: String::new(),

@@ -9,15 +9,29 @@ import {
   setApiKey,
   type CleanupLevel,
   type CleanupMode,
+  type LocalBackend,
   type Settings,
   type Status,
 } from "./api";
 
 const MODES: { value: CleanupMode; label: string; hint: string }[] = [
-  { value: "raw", label: "Raw", hint: "Paste exactly what you said" },
-  { value: "local", label: "Local", hint: "On-device model (offline)" },
-  { value: "open_ai", label: "OpenAI", hint: "Cloud cleanup via OpenAI (or an OpenAI-compatible API like OpenRouter — set the base URL below)" },
-  { value: "anthropic", label: "Anthropic", hint: "Cloud cleanup via Claude" },
+  { value: "raw", label: "Raw", hint: "Paste exactly what you said — no cleanup engine runs at all." },
+  { value: "local", label: "Local", hint: "An on-device model cleans it up. Works offline, nothing leaves your Mac." },
+  { value: "open_ai", label: "OpenAI", hint: "Sent to OpenAI (or an OpenAI-compatible API like OpenRouter — set the base URL below) for cleanup." },
+  { value: "anthropic", label: "Anthropic", hint: "Sent to Anthropic's Claude for cleanup." },
+];
+
+const LOCAL_BACKENDS: { value: LocalBackend; label: string; hint: string }[] = [
+  {
+    value: "bundled",
+    label: "Bundled model",
+    hint: "A small model downloaded once and run on-device by WhimprFlow itself. Works on any Mac.",
+  },
+  {
+    value: "apple_intelligence",
+    label: "Apple Intelligence",
+    hint: "Uses macOS's own on-device model instead of WhimprFlow's bundled one — no extra download.",
+  },
 ];
 
 const LEVELS: { value: CleanupLevel; label: string; hint: string }[] = [
@@ -89,6 +103,42 @@ function KeyField({
   );
 }
 
+function TextField({
+  label,
+  value,
+  placeholder,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  placeholder?: string;
+  onChange: (v: string) => void;
+}) {
+  return (
+    <div style={{ flex: 1 }}>
+      <div style={{ fontSize: 12.5, color: theme.textMuted, marginBottom: 6 }}>{label}</div>
+      <input
+        type="text"
+        value={value}
+        placeholder={placeholder}
+        onChange={(e) => onChange(e.target.value)}
+        style={{
+          width: "100%",
+          background: theme.cardBgSubtle,
+          border: `1px solid ${theme.border}`,
+          borderRadius: 10,
+          padding: "9px 12px",
+          color: theme.textBody,
+          fontFamily: font.mono,
+          fontSize: 13,
+          outline: "none",
+          boxSizing: "border-box",
+        }}
+      />
+    </div>
+  );
+}
+
 function PermRow({
   ok,
   label,
@@ -145,70 +195,76 @@ export function SettingsPane({
           {MODES.find((m) => m.value === settings.cleanup_mode)?.hint}
         </div>
 
-        <KeyField
-          label="OpenAI API key"
-          configured={status.has_openai_key}
-          onSave={(k) => {
-            setApiKey("openai", k);
-            setTimeout(refresh, 400);
-          }}
-        />
-        <div style={{ marginTop: 12, display: "flex", gap: 8 }}>
-          <div style={{ flex: 1 }}>
-            <div style={{ fontSize: 12.5, color: theme.textMuted, marginBottom: 6 }}>
-              Base URL (blank = OpenAI; e.g. https://openrouter.ai/api/v1 for OpenRouter)
+        {settings.cleanup_mode === "local" && (
+          <div style={{ marginTop: 16 }}>
+            <Segmented
+              full
+              options={LOCAL_BACKENDS.map((b) => ({ value: b.value, label: b.label }))}
+              value={settings.local_backend}
+              onChange={(v) => onChange({ ...settings, local_backend: v })}
+            />
+            <div style={{ color: theme.textMuted, fontSize: 12.5, marginTop: 10 }}>
+              {LOCAL_BACKENDS.find((b) => b.value === settings.local_backend)?.hint}
             </div>
-            <input
-              type="text"
-              value={settings.openai_base_url}
-              placeholder="https://openrouter.ai/api/v1"
-              onChange={(e) => onChange({ ...settings, openai_base_url: e.target.value })}
-              style={{
-                width: "100%",
-                background: theme.cardBgSubtle,
-                border: `1px solid ${theme.border}`,
-                borderRadius: 10,
-                padding: "9px 12px",
-                color: theme.textBody,
-                fontFamily: font.mono,
-                fontSize: 13,
-                outline: "none",
-                boxSizing: "border-box",
+            {settings.local_backend === "apple_intelligence" && !status.apple_intelligence_capable && (
+              <div style={{ display: "flex", alignItems: "center", fontSize: 12.5, marginTop: 10 }}>
+                <Dot ok={false} />
+                <span style={{ color: theme.textBody }}>
+                  This Mac's OS doesn't support Apple Intelligence yet — cleanup will paste raw text
+                  until it does.
+                </span>
+              </div>
+            )}
+          </div>
+        )}
+
+        {settings.cleanup_mode === "open_ai" && (
+          <>
+            <KeyField
+              label="OpenAI API key"
+              configured={status.has_openai_key}
+              onSave={(k) => {
+                setApiKey("openai", k);
+                setTimeout(refresh, 400);
               }}
             />
-          </div>
-          <div style={{ flex: 1 }}>
-            <div style={{ fontSize: 12.5, color: theme.textMuted, marginBottom: 6 }}>
-              Model (e.g. an OpenRouter model slug)
+            <div style={{ marginTop: 12, display: "flex", gap: 8 }}>
+              <TextField
+                label="Base URL (blank = OpenAI; e.g. https://openrouter.ai/api/v1 for OpenRouter)"
+                value={settings.openai_base_url}
+                placeholder="https://openrouter.ai/api/v1"
+                onChange={(v) => onChange({ ...settings, openai_base_url: v })}
+              />
+              <TextField
+                label="Model (e.g. an OpenRouter model slug)"
+                value={settings.openai_model}
+                placeholder="meta-llama/llama-3.3-70b-instruct:free"
+                onChange={(v) => onChange({ ...settings, openai_model: v })}
+              />
             </div>
-            <input
-              type="text"
-              value={settings.openai_model}
-              placeholder="meta-llama/llama-3.3-70b-instruct:free"
-              onChange={(e) => onChange({ ...settings, openai_model: e.target.value })}
-              style={{
-                width: "100%",
-                background: theme.cardBgSubtle,
-                border: `1px solid ${theme.border}`,
-                borderRadius: 10,
-                padding: "9px 12px",
-                color: theme.textBody,
-                fontFamily: font.mono,
-                fontSize: 13,
-                outline: "none",
-                boxSizing: "border-box",
+          </>
+        )}
+
+        {settings.cleanup_mode === "anthropic" && (
+          <>
+            <KeyField
+              label="Anthropic API key"
+              configured={status.has_anthropic_key}
+              onSave={(k) => {
+                setApiKey("anthropic", k);
+                setTimeout(refresh, 400);
               }}
             />
-          </div>
-        </div>
-        <KeyField
-          label="Anthropic API key"
-          configured={status.has_anthropic_key}
-          onSave={(k) => {
-            setApiKey("anthropic", k);
-            setTimeout(refresh, 400);
-          }}
-        />
+            <div style={{ marginTop: 12 }}>
+              <TextField
+                label="Model"
+                value={settings.anthropic_model}
+                placeholder="claude-haiku-4-5"
+                onChange={(v) => onChange({ ...settings, anthropic_model: v })}
+              />
+            </div>
+          </>
+        )}
       </Card>
 
       <Card style={{ marginBottom: 16 }}>

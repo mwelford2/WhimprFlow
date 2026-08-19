@@ -132,6 +132,7 @@ export function App() {
     input_monitoring: false,
     has_openai_key: false,
     has_anthropic_key: false,
+    apple_intelligence_capable: false,
   });
   const [lastError, setLastError] = useState<LastError | null>(null);
   const [errorDismissed, setErrorDismissed] = useState(false);

@@ -108,6 +108,12 @@ mod imp {
     static OPENAI: OnceLock<Mutex<Option<whimpr_cleanup::OpenAiProvider>>> = OnceLock::new();
     static ANTHROPIC: OnceLock<Mutex<Option<whimpr_cleanup::AnthropicProvider>>> = OnceLock::new();
     static LOCAL: OnceLock<Mutex<Option<crate::local_llm::LocalWorker>>> = OnceLock::new();
+    static APPLE_INTEL: OnceLock<Mutex<Option<crate::apple_intelligence::AppleIntelligenceWorker>>> =
+        OnceLock::new();
+    /// Which [`whimpr_core::LocalBackend`] is currently loaded into `LOCAL` /
+    /// `APPLE_INTEL`, so switching settings only respawns a worker when the
+    /// backend actually changed (spawning is slow — model load / process start).
+    static ACTIVE_LOCAL_BACKEND: OnceLock<Mutex<Option<whimpr_core::LocalBackend>>> = OnceLock::new();
     static SETTINGS: OnceLock<Mutex<whimpr_core::Settings>> = OnceLock::new();
     static DICTIONARY: OnceLock<Mutex<whimpr_core::DictionaryStore>> = OnceLock::new();
     static STATS: OnceLock<Mutex<whimpr_core::StatsStore>> = OnceLock::new();
@@ -320,6 +326,44 @@ mod imp {
                 let _ = ANTHROPIC.set(Mutex::new(anthropic));
             }
         }
+        ensure_local_backend(settings.local_backend);
+    }
+
+    /// (Re)spawn the on-device worker for `backend` if it isn't already the
+    /// active one. Spawning is slow (model load / process start) so it always
+    /// happens off-thread; the previous worker for the other backend, if any,
+    /// is left running (its slot is simply not touched again) rather than
+    /// killed, so a fast back-and-forth toggle doesn't thrash it — the process
+    /// only actually dies when WhimprFlow quits.
+    fn ensure_local_backend(backend: whimpr_core::LocalBackend) {
+        let active = ACTIVE_LOCAL_BACKEND.get_or_init(|| Mutex::new(None));
+        {
+            let mut a = active.lock().unwrap();
+            if *a == Some(backend) {
+                return;
+            }
+            *a = Some(backend);
+        }
+        std::thread::spawn(move || match backend {
+            whimpr_core::LocalBackend::Bundled => {
+                let worker = crate::local_llm::spawn_default();
+                match LOCAL.get() {
+                    Some(m) => *m.lock().unwrap() = worker,
+                    None => {
+                        let _ = LOCAL.set(Mutex::new(worker));
+                    }
+                }
+            }
+            whimpr_core::LocalBackend::AppleIntelligence => {
+                let worker = crate::apple_intelligence::spawn_default();
+                match APPLE_INTEL.get() {
+                    Some(m) => *m.lock().unwrap() = worker,
+                    None => {
+                        let _ = APPLE_INTEL.set(Mutex::new(worker));
+                    }
+                }
+            }
+        });
     }
 
     /// Clean a raw transcript per the current settings (mode + level), feeding in the
@@ -354,16 +398,21 @@ mod imp {
             ..Default::default()
         };
         // Run the on-device model with the same prompt + per-app formatting.
+        // Which engine actually runs it — the bundled llama.cpp worker, or
+        // macOS's own Apple Intelligence — follows `settings.local_backend`.
         let run_local = || -> Option<anyhow::Result<String>> {
-            LOCAL.get().and_then(|m| {
-                m.lock().unwrap().as_mut().map(|w| {
-                    // System prompt + few-shot demonstration turns + the transcript,
-                    // so the on-device model actually produces newlines/lists and
-                    // resolves self-corrections instead of just being told to.
-                    let messages = whimpr_core::cleanup::build_messages(raw, &ctx);
-                    w.cleanup(&messages)
-                })
-            })
+            // System prompt + few-shot demonstration turns + the transcript, so
+            // the on-device model actually produces newlines/lists and resolves
+            // self-corrections instead of just being told to.
+            let messages = whimpr_core::cleanup::build_messages(raw, &ctx);
+            match settings.local_backend {
+                whimpr_core::LocalBackend::Bundled => LOCAL
+                    .get()
+                    .and_then(|m| m.lock().unwrap().as_mut().map(|w| w.cleanup(&messages))),
+                whimpr_core::LocalBackend::AppleIntelligence => APPLE_INTEL
+                    .get()
+                    .and_then(|m| m.lock().unwrap().as_mut().map(|w| w.cleanup(&messages))),
+            }
         };
         // Selected provider, falling back to local when a cloud key can't be read
         // (so cleanup still runs) — and Local mode uses the worker directly.
@@ -398,7 +447,10 @@ mod imp {
             }
             None => {
                 if matches!(settings.cleanup_mode, CleanupMode::Local) {
-                    eprintln!("[whimpr] local cleanup model not wired yet — pasting raw");
+                    eprintln!(
+                        "[whimpr] local cleanup worker ({:?}) not ready — pasting raw",
+                        settings.local_backend
+                    );
                 } else {
                     eprintln!("[whimpr] cleanup provider has no API key — pasting raw");
                 }
@@ -665,14 +717,10 @@ mod imp {
         let _ = SETTINGS.set(Mutex::new(settings));
         let _ = DICTIONARY.set(Mutex::new(dict));
         let _ = STATS.set(Mutex::new(whimpr_core::StatsStore::load(&stats_path())));
+        // Also starts the on-device worker for the configured local_backend, in
+        // the background (model load / process start takes a few seconds; the
+        // first local cleanup waits for it, subsequent ones are fast).
         rebuild_providers();
-
-        // Start the local cleanup worker in the background (model load takes a few
-        // seconds; the first local cleanup waits for it, subsequent ones are fast).
-        std::thread::spawn(|| {
-            let worker = crate::local_llm::spawn_default();
-            let _ = LOCAL.set(Mutex::new(worker));
-        });
 
         // Accessibility is the ONE permission that makes the Fn CGEventTap global AND
         // lets us post the Cmd+V paste into other apps. Without it, a keyboard tap is

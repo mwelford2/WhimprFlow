@@ -156,8 +156,11 @@ export function FlowBar() {
   // Pill dimensions per state. Error gets extra width so the specific
   // headline (e.g. "Accessibility permission needed") isn't clipped —
   // truncating it back down to "Something's off" would defeat the point.
+  // Idle collapses to nothing — once a dictation finishes (or is cancelled/
+  // errors out) the pill should fully disappear rather than leave a resting
+  // lozenge on screen.
   const dims = isIdle
-    ? { w: 76, h: 16 }
+    ? { w: 0, h: 0 }
     : recording
       ? { w: 250, h: 44 }
       : isError
@@ -187,10 +190,10 @@ export function FlowBar() {
           height: dims.h,
           width: dims.w,
           padding: recording ? "0 8px" : 0,
-          background: pillFill.base,
-          border: `1px solid rgba(255,255,255,0.10)`,
+          background: isIdle ? "transparent" : pillFill.base,
+          border: isIdle ? "none" : `1px solid rgba(255,255,255,0.10)`,
           borderRadius: 9999,
-          boxShadow: pillFill.shadow,
+          boxShadow: isIdle ? "none" : pillFill.shadow,
           color: palette.pillText,
           transition: `width ${geometry.morphMs}ms ${motionEase}, height ${geometry.morphMs}ms ${motionEase}`,
           overflow: "hidden",

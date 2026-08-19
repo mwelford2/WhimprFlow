@@ -7,6 +7,8 @@
 //! `whimpr://flowbar/state`, so the tray demo items prove the event pipeline.
 
 mod appctx;
+#[cfg(target_os = "macos")]
+mod apple_intelligence;
 mod autolearn;
 mod diag;
 mod hotkey;
@@ -143,6 +145,33 @@ struct StatusReport {
     input_monitoring: bool,
     has_openai_key: bool,
     has_anthropic_key: bool,
+    /// Whether this Mac's OS is new enough to run Apple Intelligence
+    /// (FoundationModels needs macOS 26+). This is an OS-version check only —
+    /// it does NOT confirm the user has actually turned Apple Intelligence on,
+    /// or that this device is eligible; the worker itself is the source of
+    /// truth for that at request time (see `apple_intelligence.rs`).
+    apple_intelligence_capable: bool,
+}
+
+/// Best-effort "is this OS new enough for Apple Intelligence" check via
+/// `sw_vers`, so the Settings page can hide/caveat the option on Macs where it
+/// could never work rather than let someone pick it and wonder why cleanup
+/// always falls back to raw.
+#[cfg(target_os = "macos")]
+fn macos_supports_apple_intelligence() -> bool {
+    std::process::Command::new("sw_vers")
+        .arg("-productVersion")
+        .output()
+        .ok()
+        .and_then(|o| String::from_utf8(o.stdout).ok())
+        .and_then(|s| s.trim().split('.').next().map(str::to_string))
+        .and_then(|major| major.parse::<u32>().ok())
+        .map(|major| major >= 26)
+        .unwrap_or(false)
+}
+#[cfg(not(target_os = "macos"))]
+fn macos_supports_apple_intelligence() -> bool {
+    false
 }
 
 #[tauri::command]
@@ -153,6 +182,7 @@ fn get_status() -> StatusReport {
         input_monitoring: paste::input_monitoring_granted(),
         has_openai_key: has_key("openai_api_key"),
         has_anthropic_key: has_key("anthropic_api_key"),
+        apple_intelligence_capable: macos_supports_apple_intelligence(),
     }
 }
 
